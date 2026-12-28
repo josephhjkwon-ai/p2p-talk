@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>P2P 톡</title>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Noto Sans KR',sans-serif;background:#dbe7fb;height:100dvh;display:flex;justify-content:center;align-items:center;color:#172554}
+#app{width:100%;max-width:440px;height:100%;max-height:860px;background:#fff;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 20px 60px #1d4ed833}
+.screen{flex:1;display:flex;flex-direction:column;min-height:0}
+[hidden]{display:none!important}
+.center{justify-content:center;padding:32px;gap:12px;background:radial-gradient(circle at 100% 0,#bfdbfe,transparent 45%),#fff}
+h1{text-align:center;color:#1d4ed8;margin-bottom:12px}
+input,textarea{font:inherit;font-size:15px;border:1px solid #dbeafe;background:#f8faff;border-radius:14px;padding:12px 14px;width:100%;outline:none}
+input:focus,textarea:focus{border-color:#3b82f6;background:#fff}
+button{font:inherit;border:0;cursor:pointer;border-radius:14px;padding:12px;background:#2563eb;color:#fff;font-weight:700}
+button.sub{background:#dbeafe;color:#1e40af}
+.row{display:flex;gap:8px}.row>button{flex:1}
+header{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid #dbeafe}
+header button,.icon{background:none;color:#2563eb;font-size:22px;padding:6px 8px;display:flex;align-items:center;justify-content:center;border-radius:50%;transition:background .15s}
+header button:hover,.icon:hover{background:#eff6ff}
+#title{font-weight:700;font-size:16px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#status{margin-left:auto;font-size:11px;color:#dc2626}
+#list{flex:1;overflow-y:auto;background:#f3f7ff;padding:14px;display:flex;flex-direction:column;gap:10px}
+.msg{display:flex;flex-direction:column;align-items:flex-start}
+.msg.me{align-items:flex-end}
+.name{font-size:12px;font-weight:500;color:#475569;margin:0 4px 3px}
+.line{display:flex;align-items:flex-end;gap:5px;max-width:85%}
+.me .line{flex-direction:row-reverse}
+.bubble{background:#fff;border:1px solid #dbeafe;border-radius:18px 18px 18px 6px;padding:9px 13px;font-size:14px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
+.me .bubble{background:#2563eb;border-color:#2563eb;color:#fff;border-radius:18px 18px 6px 18px}
+.bubble img,.bubble video{display:block;max-width:100%;max-height:220px;border-radius:10px}
+.bubble a{color:inherit}
+.bubble.emo{background:none;border:0;text-align:center;color:#475569;font-size:11px}
+.emo b{display:block;font-size:48px;line-height:1.3}
+.meta{font-size:10px;color:#94a3b8;white-space:nowrap;text-align:right}
+.me .meta{text-align:right}
+.meta i{display:block;font-style:normal;font-weight:700;color:#2563eb}
+
+/* 이모티콘 패널 (5열 스크롤) */
+#emos{
+  display:grid;
+  grid-template-columns:repeat(5,1fr);
+  gap:6px;
+  padding:10px;
+  border-top:1px solid #dbeafe;
+  max-height:220px;
+  overflow-y:auto;
+  background:#fff;
+}
+#emos button{
+  background:#f8faff;
+  border-radius:12px;
+  font-size:26px;
+  padding:8px 0;
+  transition:transform .1s, background .15s;
+}
+#emos button:hover{background:#dbeafe;transform:scale(1.08)}
+#emos button:active{transform:scale(0.94)}
+
+footer{display:flex;align-items:flex-end;gap:6px;padding:8px 10px;border-top:1px solid #dbeafe;background:#fff}
+textarea{resize:none;max-height:100px;border-radius:20px;padding:10px 14px;line-height:1.4}
+
+/* 원형 종이비행기 전송 버튼 */
+#sendBtn{
+  width:42px;
+  height:42px;
+  min-width:42px;
+  padding:0;
+  border-radius:50%;
+  background:linear-gradient(135deg,#3b82f6,#1d4ed8);
+  color:#fff;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  box-shadow:0 4px 12px rgba(37,99,235,0.3);
+  transition:transform .15s, box-shadow .15s, filter .15s;
+}
+#sendBtn svg{
+  width:19px;
+  height:19px;
+  transform:translate(-1px,1px);
+}
+#sendBtn:hover{
+  filter:brightness(1.06);
+  box-shadow:0 6px 16px rgba(37,99,235,0.4);
+  transform:translateY(-1px);
+}
+#sendBtn:active{
+  transform:scale(0.92);
+  box-shadow:0 2px 6px rgba(37,99,235,0.3);
+}
+
+#toast{position:fixed;top:20px;left:50%;transform:translateX(-50%);background:#172554;color:#fff;padding:10px 16px;border-radius:12px;font-size:13px;white-space:nowrap;z-index:9}
+</style>
+</head>
+<body>
+<div id="app">
+  <form id="auth" class="screen center" onsubmit="return false">
+    <h1>P2P 톡</h1>
+    <input id="uid" placeholder="아이디 (영문·숫자 3~15자)" maxlength="15" autocomplete="username">
+    <input id="pw" type="password" placeholder="비밀번호 (4자 이상)" maxlength="20">
+    <input id="pw2" type="password" placeholder="비밀번호 확인" maxlength="20" hidden>
+    <input id="nick" placeholder="닉네임" maxlength="10" hidden>
+    <div class="row">
+      <button id="loginBtn">로그인</button>
+      <button id="signBtn" type="button" class="sub">회원가입</button>
+    </div>
+  </form>
+
+  <form id="lobby" class="screen center" onsubmit="return false" hidden>
+    <h1>어느 방으로 갈까요?</h1>
+    <input id="room" placeholder="방 이름 (예: 우리반)" maxlength="20">
+    <button id="enterBtn">입장하기</button>
+    <button id="logoutBtn" type="button" class="sub">로그아웃</button>
+  </form>
+
+  <div id="chat" class="screen" hidden>
+    <header>
+      <button id="backBtn" aria-label="나가기">‹</button>
+      <span id="title"></span>
+      <span id="status"></span>
+    </header>
+    <main id="list"></main>
+    <div id="emos" hidden></div>
+    <footer>
+      <button class="icon" id="fileBtn" aria-label="파일 보내기">＋</button>
+      <button class="icon" id="emoBtn" aria-label="이모티콘">☺</button>
+      <textarea id="text" rows="1" placeholder="메시지 입력" maxlength="2000"></textarea>
+      <button id="sendBtn" aria-label="전송">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="22" y1="2" x2="11" y2="13"></line>
+          <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+        </svg>
+      </button>
+      <input id="file" type="file" hidden>
+    </footer>
+  </div>
+</div>
+<div id="toast" hidden></div>
+
+<script>
+const BROKER = 'wss://broker.emqx.io:8084/mqtt';
+const ACCOUNTS = 'kakaotalk-serverless-accounts-v1';
+const DB_KEY = 'KAKAO_P2P_USERS_DB_V1';
+const EMOS = [
+  ['😍','사랑해'],['😂','빵터짐'],['😭','오열'],['😡','화남'],['👍','최고'],
+  ['🎉','축하해'],['🔥','불타오름'],['💖','하트'],['🥰','행복해'],['🤣','배꼽빠짐'],
+  ['😊','방긋'],['😎','멋져'],['🤔','음...'],['😱','깜짝이야'],['😴','졸려'],
+  ['🥺','뿌잉'],['🤗','안아줘'],['🤩','반짝반짝'],['😅','머쓱'],['🙄','에휴'],
+  ['😤','흥'],['🤯','멘붕'],['🥳','파티'],['🫡','충성'],['🙏','제발'],
+  ['👏','짝짝짝'],['🙌','만세'],['👌','오케이'],['✌️','브이'],['🤝','악수'],
+  ['💪','화이팅'],['✨','반짝'],['💯','백점'],['💔','심쿵아픔'],['💤','쿨쿨'],
+  ['🐶','멍멍'],['🐱','야옹'],['🐰','깡총'],['🍀','행운'],['🍕','피자']
+];
+const CHUNK = 60000, MAX_FILE = 5 * 1024 * 1024;
+const $ = id => document.getElementById(id);
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+let user, signup = false, client, topic, me;
+let members = new Map(), messages = new Map(), reads = new Map(), chunks = new Map();
+let unread = [], timer, toastTimer;
+
+function toast(t) {
+  $('toast').textContent = t; $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $('toast').hidden = true, 2500);
+}
+function show(id) { ['auth', 'lobby', 'chat'].forEach(s => $(s).hidden = s !== id); }
+
+// 계정
+function getDb() { try { return JSON.parse(localStorage.getItem(DB_KEY)) || {}; } catch { return {}; } }
+function saveDb(db) { try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch {} }
+const remote = {};
+let sync = null;
+try {
+  if (window.mqtt) {
+    sync = mqtt.connect(BROKER, { clientId: 'sync_' + newId() });
+    sync.on('connect', () => sync.subscribe(ACCOUNTS + '/+'));
+    sync.on('message', (_, buf) => {
+      try { const a = JSON.parse(buf); if (a.userId) remote[a.userId] = a; } catch {}
+    });
+    sync.on('error', () => {
+      try { sync.end(true); } catch {}
+      sync = null;
+    });
+  }
+} catch {
+  // Canvas 등 외부 WebSocket이 차단된 환경에서는 로컬 DB만 사용합니다.
+  sync = null;
+}
+async function hash(pw, salt) {
+  const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(salt + ':' + pw));
+  return Array.from(new Uint8Array(b), x => x.toString(16).padStart(2, '0')).join('');
+}
+async function saveAccount(a, pw) {
+  const salt = newId();
+  const { password, ...rest } = a;
+  const acc = { ...rest, salt, pwHash: await hash(pw, salt) };
+  const db = getDb(); db[acc.userId] = acc; saveDb(db);
+  if (sync) sync.publish(ACCOUNTS + '/' + encodeURIComponent(acc.userId), JSON.stringify(acc), { qos: 1, retain: true });
+  return acc;
+}
+function setMode(on) {
+  signup = on;
+  $('pw2').hidden = $('nick').hidden = !on;
+  $('loginBtn').textContent = on ? '가입 완료' : '로그인';
+  $('signBtn').textContent = on ? '돌아가기' : '회원가입';
+}
+$('signBtn').onclick = () => setMode(!signup);
+$('loginBtn').onclick = async () => {
+  const id = $('uid').value.trim(), pw = $('pw').value.trim(), nick = $('nick').value.trim();
+  if (!id || !pw) return toast('아이디와 비밀번호를 입력하세요.');
+  if (!window.crypto || !crypto.subtle) return toast('https 주소나 파일로 열어주세요.');
+  let acc = { ...remote, ...getDb() }[id];
+  if (signup) {
+    if (!/^\w{3,15}$/.test(id)) return toast('아이디는 영문·숫자 3~15자입니다.');
+    if (acc) return toast('이미 사용 중인 아이디입니다.');
+    if (pw.length < 4) return toast('비밀번호는 4자 이상이어야 합니다.');
+    if (pw !== $('pw2').value.trim()) return toast('비밀번호 확인이 다릅니다.');
+    if (!nick) return toast('닉네임을 입력하세요.');
+    acc = await saveAccount({ userId: id, nickname: nick }, pw);
+  } else {
+    if (!acc) return toast('없는 아이디입니다. 회원가입을 해주세요.');
+    const ok = acc.pwHash ? await hash(pw, acc.salt) === acc.pwHash : acc.password === pw;
+    if (!ok) return toast('비밀번호가 일치하지 않습니다.');
+    if (!acc.pwHash) acc = await saveAccount(acc, pw);
+  }
+  user = acc;
+  $('auth').reset(); setMode(false); show('lobby');
+};
+$('logoutBtn').onclick = () => { user = null; show('auth'); };
+
+// 채팅방
+function send(data) {
+  if (client && client.connected) client.publish(topic, JSON.stringify(data), { qos: 1 });
+}
+function alive() {
+  members.forEach((seen, id) => { if (Date.now() - seen > 16000) members.delete(id); });
+  send({ type: 'here', from: me });
+}
+$('enterBtn').onclick = () => {
+  const name = $('room').value.trim();
+  if (!name) return toast('방 이름을 입력하세요.');
+  me = newId(); topic = 'kakao-simple-room/' + encodeURIComponent(name);
+  [members, messages, reads, chunks] = [new Map(), new Map(), new Map(), new Map()];
+  unread = [];
+  $('list').textContent = ''; $('title').textContent = name; $('status').textContent = '연결 중…';
+  show('chat');
+  try {
+    if (!window.mqtt) throw new Error('no mqtt');
+    client = mqtt.connect(BROKER, { clientId: me, will: { topic, payload: JSON.stringify({ type: 'leave', from: me }), qos: 1 } });
+    client.on('connect', () => client.subscribe(topic, { qos: 1 }, () => {
+      $('status').textContent = '';
+      send({ type: 'join', from: me });
+    }));
+    client.on('offline', () => $('status').textContent = '연결 끊김 · 재연결 중');
+    client.on('error', () => {
+      try { client.end(true); } catch {}
+      client = null;
+      $('status').textContent = '오프라인 (로컬 모드)';
+      toast('현재 환경에서는 외부 연결이 차단되어 로컬 모드로 실행됩니다.');
+    });
+    client.on('message', (_, buf) => { try { receive(JSON.parse(buf)); } catch {} });
+    timer = setInterval(alive, 5000);
+  } catch {
+    client = null;
+    $('status').textContent = '오프라인 (로컬 모드)';
+    toast('현재 환경에서는 외부 연결이 차단되어 로컬 모드로 실행됩니다.');
+  }
+};
+$('backBtn').onclick = () => {
+  send({ type: 'leave', from: me });
+  if (client) { try { client.end(); } catch {} client = null; }
+  clearInterval(timer);
+  $('emos').hidden = true; show('lobby');
+};
+function receive(p) {
+  if (p.type === 'leave') return members.delete(p.from);
+  if (p.from !== me && p.from) members.set(p.from, Date.now());
+  if (p.type === 'join' && p.from !== me) send({ type: 'here', from: me });
+  if (p.type === 'msg') addMessage(p.msg);
+  if (p.type === 'chunk') {
+    if (p.from === me) return;
+    const c = chunks.get(p.msg.id) || { parts: [], n: 0 };
+    if (c.parts[p.i] === undefined) { c.parts[p.i] = p.data; c.n++; }
+    chunks.set(p.msg.id, c);
+    if (c.n === p.total) { chunks.delete(p.msg.id); addMessage({ ...p.msg, data: c.parts.join('') }); }
+  }
+  if (p.type === 'read') {
+    if (!reads.has(p.id)) reads.set(p.id, new Set());
+    reads.get(p.id).add(p.from);
+    updateCount(p.id);
+  }
+}
+
+// 메시지 (모든 내용은 textContent로 넣어 스크립트 삽입 차단)
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  return e;
+}
+function addMessage(m) {
+  if (messages.has(m.id)) return;
+  const mine = m.from === me, row = el('div', mine ? 'msg me' : 'msg');
+  const bubble = el('div', 'bubble'), meta = el('div', 'meta'), count = el('i');
+  const data = String(m.data || '').startsWith('data:') ? m.data : '';
+  if (m.kind === 'emo') { bubble.className += ' emo'; bubble.append(el('b', '', m.icon), m.label); }
+  else if (m.kind === 'file') {
+    if (/^data:(image|video)\//.test(data)) {
+      const media = el(data.startsWith('data:image') ? 'img' : 'video');
+      media.src = data; media.controls = true; media.alt = m.name;
+      media.onload = media.onloadedmetadata = scrollDown;
+      bubble.append(media);
+    }
+    const a = el('a', '', '⬇ ' + m.name); a.href = data; a.download = m.name;
+    bubble.append(a);
+  } else bubble.textContent = m.text;
+  meta.append(count, el('span', '', m.time));
+  const line = el('div', 'line'); line.append(bubble, meta);
+  if (!mine) row.append(el('div', 'name', m.sender));
+  row.append(line);
+  const list = $('list');
+  const stick = mine || list.scrollHeight - list.scrollTop - list.clientHeight < 120;
+  list.append(row);
+  messages.set(m.id, { total: m.total, from: m.from, count });
+  updateCount(m.id);
+  if (stick) scrollDown();
+  if (!mine) { unread.push(m.id); markRead(); }
+}
+function scrollDown() { $('list').scrollTop = $('list').scrollHeight; }
+function updateCount(id) {
+  const m = messages.get(id);
+  if (!m) return;
+  const readers = [...(reads.get(id) || [])].filter(r => r !== m.from).length;
+  m.count.textContent = Math.max(0, m.total - readers) || '';
+}
+function markRead() {
+  if (document.hidden || $('chat').hidden) return;
+  unread.splice(0).forEach(id => send({ type: 'read', from: me, id }));
+}
+document.addEventListener('visibilitychange', markRead);
+
+function base(kind) {
+  return { id: newId(), kind, from: me, sender: user.nickname, total: members.size,
+    time: new Date().toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' }) };
+}
+function ready() {
+  if (client && client.connected) return true;
+  if ($('status').textContent.includes('로컬 모드')) return true;
+  toast('연결 중입니다. 잠시 후 다시 보내주세요.');
+  return false;
+}
+function post(msg) { addMessage(msg); send({ type: 'msg', from: me, msg }); }
+
+function sendText() {
+  const text = $('text').value.trim();
+  if (!text || !ready()) return;
+  post({ ...base('text'), text });
+  $('text').value = ''; grow(); $('text').focus();
+}
+function grow() { const t = $('text'); t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; }
+$('sendBtn').onclick = sendText;
+$('text').oninput = grow;
+$('text').onkeydown = e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendText(); }
+};
+
+EMOS.forEach(([icon, label]) => {
+  const b = el('button', '', icon); b.title = label;
+  b.onclick = () => { if (ready()) { post({ ...base('emo'), icon, label }); $('emos').hidden = true; } };
+  $('emos').append(b);
+});
+$('emoBtn').onclick = () => $('emos').hidden = !$('emos').hidden;
+
+$('fileBtn').onclick = () => $('file').click();
+$('file').onchange = () => {
+  const f = $('file').files[0];
+  $('file').value = '';
+  if (!f || !ready()) return;
+  if (f.size > MAX_FILE) return toast('파일은 5MB까지 보낼 수 있습니다.');
+  const reader = new FileReader(), room = topic;
+  reader.onload = () => {
+    if (room !== topic || !ready()) return;
+    const data = reader.result, msg = { ...base('file'), name: f.name };
+    const total = Math.ceil(data.length / CHUNK);
+    for (let i = 0; i < total; i++)
+      send({ type: 'chunk', from: me, msg, i, total, data: data.slice(i * CHUNK, (i + 1) * CHUNK) });
+    addMessage({ ...msg, data });
+  };
+  reader.readAsDataURL(f);
+};
+</script>
+</body>
+</html>
